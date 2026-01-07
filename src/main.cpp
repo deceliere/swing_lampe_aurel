@@ -1,7 +1,12 @@
 #include <Arduino.h>
 #include <Preferences.h>
+#if defined(PIN_NEOPIXEL)
+#include <Adafruit_NeoPixel.h>
+#endif
 #include <WiFi.h>
 #include <WebServer.h>
+#define PIN_NEOPIXEL 38
+
 
 // MOSFET control pins (adjust for your ESP32-S3 wiring)
 constexpr uint8_t MOSFET1_PIN = 4;
@@ -48,17 +53,18 @@ Preferences prefs;
 bool paramsDirty = false;
 unsigned long lastParamChangeMs = 0;
 constexpr unsigned long PARAM_SAVE_DELAY_MS = 2000;
+constexpr unsigned long RGB_BLINK_MS = 150;
+constexpr unsigned long RGB_BLINK_TOTAL_MS = 1200;
+unsigned long rgbBlinkUntilMs = 0;
+unsigned long rgbLastToggleMs = 0;
+bool rgbLedOn = false;
 constexpr const char *PREFS_NAMESPACE = "lampe";
 constexpr const char *AP_SSID = "Lampe-ESP32";
 constexpr const char *AP_PASS = "lampe1234";
 WebServer server(80);
-uint8_t lastStaCount = 0;
-bool ledBlinkActive = false;
-unsigned long ledBlinkUntilMs = 0;
-unsigned long ledBlinkToggleMs = 0;
-bool ledBlinkState = false;
-constexpr unsigned long LED_BLINK_DURATION_MS = 300;
-constexpr unsigned long LED_BLINK_TOGGLE_MS = 80;
+#if defined(PIN_NEOPIXEL)
+Adafruit_NeoPixel statusPixel(1, PIN_NEOPIXEL, NEO_GRB + NEO_KHZ800);
+#endif
 
 void printParams();
 void loadParams();
@@ -66,6 +72,7 @@ void saveParams();
 void markParamsDirty();
 void handleRoot();
 void handleSet();
+void turnOffRgbLed();
 void updateStatusLed();
 
 void setup() {
@@ -80,6 +87,10 @@ void setup() {
   ledcWrite(PWM_CH1, 0);
   ledcWrite(PWM_CH2, 0);
 
+#if defined(PIN_NEOPIXEL)
+  statusPixel.begin();
+#endif
+  turnOffRgbLed();
   randomSeed(micros());
   cycleStartMs = millis();
   Serial.begin(115200);
@@ -89,7 +100,6 @@ void setup() {
   server.on("/", handleRoot);
   server.on("/set", handleSet);
   server.begin();
-  lastStaCount = WiFi.softAPgetStationNum();
   Serial.println("Ready. Commands: period=, d1=, f1=, p1=, d2=, f2=, p2=, n1=, n1_var=, n1_mute=, n1_mute_var=, n1_off=, n2=, n2_var=, n2_mute=, n2_mute_var=, n2_off=, off=, show, help");
   printParams();
 }
@@ -236,11 +246,9 @@ void applyParam(const char *key, long value) {
 void markParamsDirty() {
   paramsDirty = true;
   lastParamChangeMs = millis();
-  ledBlinkActive = true;
-  ledBlinkUntilMs = lastParamChangeMs + LED_BLINK_DURATION_MS;
-  ledBlinkToggleMs = lastParamChangeMs;
-  ledBlinkState = true;
-  digitalWrite(LED_BUILTIN, HIGH);
+  rgbBlinkUntilMs = lastParamChangeMs + RGB_BLINK_TOTAL_MS;
+  rgbLastToggleMs = 0;
+  rgbLedOn = false;
 }
 
 void loadParams() {
@@ -260,6 +268,11 @@ void loadParams() {
   n2Jitter = prefs.getULong("n2_var", n2Jitter);
   n2Mute = prefs.getULong("n2_mute", n2Mute);
   n2MuteJitter = prefs.getULong("n2_mute_var", n2MuteJitter);
+  outputsEnabled = prefs.getBool("out_en", outputsEnabled);
+  if (!outputsEnabled) {
+    n1Off = true;
+    n2Off = true;
+  }
   prefs.end();
 }
 
@@ -280,9 +293,7 @@ void saveParams() {
   prefs.putULong("n2_var", n2Jitter);
   prefs.putULong("n2_mute", n2Mute);
   prefs.putULong("n2_mute_var", n2MuteJitter);
-  prefs.remove("n1_off");
-  prefs.remove("n2_off");
-  prefs.remove("out_en");
+  prefs.putBool("out_en", outputsEnabled);
   prefs.end();
   paramsDirty = false;
 }
@@ -341,8 +352,8 @@ void handleSet() {
     applyParam("off", 1);
   } else {
     applyParam("off", 0);
-    applyParam("n1_off", 0);
-    applyParam("n2_off", 0);
+    applyParam("n1_off", hasN1Off ? 1 : 0);
+    applyParam("n2_off", hasN2Off ? 1 : 0);
   }
   server.sendHeader("Location", "/");
   server.send(303);
@@ -491,34 +502,42 @@ uint8_t pulsePwmAt(unsigned long elapsedMs,
   return maxPwm;
 }
 
-void updateStatusLed() {
-  unsigned long nowMs = millis();
-  if (ledBlinkActive) {
-    if ((long)(nowMs - ledBlinkUntilMs) >= 0) {
-      ledBlinkActive = false;
-      ledBlinkState = false;
-    } else if ((long)(nowMs - ledBlinkToggleMs) >= 0) {
-      ledBlinkToggleMs = nowMs + LED_BLINK_TOGGLE_MS;
-      ledBlinkState = !ledBlinkState;
-    }
-    digitalWrite(LED_BUILTIN, ledBlinkState ? HIGH : LOW);
-    return;
-  }
+void turnOffRgbLed() {
+#if defined(PIN_NEOPIXEL)
+  statusPixel.clear();
+  statusPixel.show();
+#endif
+}
 
-  uint8_t staCount = WiFi.softAPgetStationNum();
-  if (staCount != lastStaCount) {
-    lastStaCount = staCount;
+void updateStatusLed() {
+#if defined(PIN_NEOPIXEL)
+  unsigned long nowMs = millis();
+  if (nowMs < rgbBlinkUntilMs) {
+    if (rgbLastToggleMs == 0 || (nowMs - rgbLastToggleMs) >= RGB_BLINK_MS) {
+      rgbLastToggleMs = nowMs;
+      rgbLedOn = !rgbLedOn;
+      if (rgbLedOn) {
+        statusPixel.setPixelColor(0, statusPixel.Color(0, 255, 0));
+      } else {
+        statusPixel.clear();
+      }
+      statusPixel.show();
+    }
+  } else if (rgbLedOn) {
+    rgbLedOn = false;
+    statusPixel.clear();
+    statusPixel.show();
   }
-  digitalWrite(LED_BUILTIN, (staCount > 0) ? HIGH : LOW);
+#endif
 }
 
 void loop() {
   handleSerial();
   server.handleClient();
-  updateStatusLed();
   if (paramsDirty && (millis() - lastParamChangeMs) >= PARAM_SAVE_DELAY_MS) {
     saveParams();
   }
+  updateStatusLed();
   unsigned long nowMs = millis();
   if (pulsePeriodMs == 0) {
     pulsePeriodMs = 1;
