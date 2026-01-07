@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 // MOSFET control pins (adjust for your ESP32-S3 wiring)
 constexpr uint8_t MOSFET1_PIN = 4;
@@ -15,7 +16,7 @@ unsigned long pulsePeriodMs = 4630;   // frequency: one cycle every X ms
 unsigned long pulse1DurationMs = 1000;
 unsigned long pulse1FadeMs = 200;
 uint8_t pulse1Pwm = 120;
-unsigned long pulse2DurationMs = 1200;
+unsigned long pulse2DurationMs = 1200; 
 unsigned long pulse2FadeMs = 200;
 uint8_t pulse2Pwm = 220;
 unsigned long n1Nominal = 25;          // number of active cycles on MOSFET1 (nominal)
@@ -41,8 +42,16 @@ Phase phase = PHASE_COIL1_ACTIVE;
 unsigned long remainingInPhase = 0;
 char serialLine[64];
 uint8_t serialPos = 0;
+Preferences prefs;
+bool paramsDirty = false;
+unsigned long lastParamChangeMs = 0;
+constexpr unsigned long PARAM_SAVE_DELAY_MS = 2000;
+constexpr const char *PREFS_NAMESPACE = "lampe";
 
 void printParams();
+void loadParams();
+void saveParams();
+void markParamsDirty();
 
 void setup() {
   pinMode(MOSFET1_PIN, OUTPUT);
@@ -59,6 +68,7 @@ void setup() {
   randomSeed(micros());
   cycleStartMs = millis();
   Serial.begin(115200);
+  loadParams();
   Serial.println("Ready. Commands: period=, d1=, f1=, p1=, d2=, f2=, p2=, n1=, n1_var=, n1_mute=, n1_mute_var=, n1_off=, n2=, n2_var=, n2_mute=, n2_mute_var=, n2_off=, off=, show, help");
   printParams();
 }
@@ -111,74 +121,144 @@ void applyParam(const char *key, long value) {
   if (strcmp(key, "period") == 0) {
     if (value > 0) {
       pulsePeriodMs = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "d1") == 0) {
     if (value >= 0) {
       pulse1DurationMs = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "f1") == 0) {
     if (value >= 0) {
       pulse1FadeMs = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "p1") == 0) {
     if (value < 0) value = 0;
     if (value > 255) value = 255;
     pulse1Pwm = (uint8_t)value;
+    markParamsDirty();
   } else if (strcmp(key, "d2") == 0) {
     if (value >= 0) {
       pulse2DurationMs = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "f2") == 0) {
     if (value >= 0) {
       pulse2FadeMs = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "p2") == 0) {
     if (value < 0) value = 0;
     if (value > 255) value = 255;
     pulse2Pwm = (uint8_t)value;
+    markParamsDirty();
   } else if (strcmp(key, "n1") == 0) {
     if (value >= 0) {
       n1Nominal = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n1_var") == 0) {
     if (value >= 0) {
       n1Jitter = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n1_mute") == 0) {
     if (value >= 0) {
       n1Mute = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n1_mute_var") == 0) {
     if (value >= 0) {
       n1MuteJitter = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n1_off") == 0) {
     n1Off = (value != 0);
+    markParamsDirty();
   } else if (strcmp(key, "n2") == 0) {
     if (value >= 0) {
       n2Nominal = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n2_var") == 0) {
     if (value >= 0) {
       n2Jitter = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n2_mute") == 0) {
     if (value >= 0) {
       n2Mute = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n2_mute_var") == 0) {
     if (value >= 0) {
       n2MuteJitter = (unsigned long)value;
+      markParamsDirty();
     }
   } else if (strcmp(key, "n2_off") == 0) {
     n2Off = (value != 0);
+    markParamsDirty();
   } else if (strcmp(key, "off") == 0) {
     outputsEnabled = (value == 0);
     if (!outputsEnabled) {
       n1Off = true;
       n2Off = true;
     }
+    markParamsDirty();
   }
+}
+
+void markParamsDirty() {
+  paramsDirty = true;
+  lastParamChangeMs = millis();
+}
+
+void loadParams() {
+  prefs.begin(PREFS_NAMESPACE, true);
+  pulsePeriodMs = prefs.getULong("period", pulsePeriodMs);
+  pulse1DurationMs = prefs.getULong("d1", pulse1DurationMs);
+  pulse1FadeMs = prefs.getULong("f1", pulse1FadeMs);
+  pulse1Pwm = prefs.getUChar("p1", pulse1Pwm);
+  pulse2DurationMs = prefs.getULong("d2", pulse2DurationMs);
+  pulse2FadeMs = prefs.getULong("f2", pulse2FadeMs);
+  pulse2Pwm = prefs.getUChar("p2", pulse2Pwm);
+  n1Nominal = prefs.getULong("n1", n1Nominal);
+  n1Jitter = prefs.getULong("n1_var", n1Jitter);
+  n1Mute = prefs.getULong("n1_mute", n1Mute);
+  n1MuteJitter = prefs.getULong("n1_mute_var", n1MuteJitter);
+  n1Off = prefs.getBool("n1_off", n1Off);
+  n2Nominal = prefs.getULong("n2", n2Nominal);
+  n2Jitter = prefs.getULong("n2_var", n2Jitter);
+  n2Mute = prefs.getULong("n2_mute", n2Mute);
+  n2MuteJitter = prefs.getULong("n2_mute_var", n2MuteJitter);
+  n2Off = prefs.getBool("n2_off", n2Off);
+  outputsEnabled = prefs.getBool("out_en", outputsEnabled);
+  prefs.end();
+}
+
+void saveParams() {
+  prefs.begin(PREFS_NAMESPACE, false);
+  prefs.putULong("period", pulsePeriodMs);
+  prefs.putULong("d1", pulse1DurationMs);
+  prefs.putULong("f1", pulse1FadeMs);
+  prefs.putUChar("p1", pulse1Pwm);
+  prefs.putULong("d2", pulse2DurationMs);
+  prefs.putULong("f2", pulse2FadeMs);
+  prefs.putUChar("p2", pulse2Pwm);
+  prefs.putULong("n1", n1Nominal);
+  prefs.putULong("n1_var", n1Jitter);
+  prefs.putULong("n1_mute", n1Mute);
+  prefs.putULong("n1_mute_var", n1MuteJitter);
+  prefs.putBool("n1_off", n1Off);
+  prefs.putULong("n2", n2Nominal);
+  prefs.putULong("n2_var", n2Jitter);
+  prefs.putULong("n2_mute", n2Mute);
+  prefs.putULong("n2_mute_var", n2MuteJitter);
+  prefs.putBool("n2_off", n2Off);
+  prefs.putBool("out_en", outputsEnabled);
+  prefs.end();
+  paramsDirty = false;
 }
 
 void handleSerial() {
@@ -326,6 +406,9 @@ uint8_t pulsePwmAt(unsigned long elapsedMs,
 
 void loop() {
   handleSerial();
+  if (paramsDirty && (millis() - lastParamChangeMs) >= PARAM_SAVE_DELAY_MS) {
+    saveParams();
+  }
   unsigned long nowMs = millis();
   if (pulsePeriodMs == 0) {
     pulsePeriodMs = 1;
