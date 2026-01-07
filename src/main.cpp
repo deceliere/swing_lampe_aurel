@@ -1,0 +1,356 @@
+#include <Arduino.h>
+
+// MOSFET control pins (adjust for your ESP32-S3 wiring)
+constexpr uint8_t MOSFET1_PIN = 4;
+constexpr uint8_t MOSFET2_PIN = 5;
+
+// ESP32 PWM configuration
+constexpr uint8_t PWM_CH1 = 0;
+constexpr uint8_t PWM_CH2 = 1;
+constexpr uint32_t PWM_FREQ_HZ = 31000;
+constexpr uint8_t PWM_RES_BITS = 8; // 0-255 duty cycle
+
+// Pulse parameters (modifiable via Serial)
+unsigned long pulsePeriodMs = 4630;   // frequency: one cycle every X ms
+unsigned long pulse1DurationMs = 1000;
+unsigned long pulse1FadeMs = 200;
+uint8_t pulse1Pwm = 120;
+unsigned long pulse2DurationMs = 1200;
+unsigned long pulse2FadeMs = 200;
+uint8_t pulse2Pwm = 220;
+unsigned long n1Nominal = 25;          // number of active cycles on MOSFET1 (nominal)
+unsigned long n1Jitter = 6;           // +/- variation on MOSFET1 active cycles
+unsigned long n1Mute = 6;             // number of mute cycles after MOSFET1 block
+unsigned long n1MuteJitter = 3;       // +/- variation on MOSFET1 mute cycles
+bool n1Off = false;                   // disable MOSFET1 phase
+unsigned long n2Nominal = 30;          // number of active cycles on MOSFET2 (nominal)
+unsigned long n2Jitter = 10;          // +/- variation on MOSFET2 active cycles
+unsigned long n2Mute = 5;             // number of mute cycles after MOSFET2 block
+unsigned long n2MuteJitter = 4;       // +/- variation on MOSFET2 mute cycles
+bool n2Off = false;                   // disable MOSFET2 phase
+bool outputsEnabled = true;           // master on/off
+
+unsigned long cycleStartMs = 0;
+enum Phase {
+  PHASE_COIL1_ACTIVE,
+  PHASE_COIL1_MUTE,
+  PHASE_COIL2_ACTIVE,
+  PHASE_COIL2_MUTE
+};
+Phase phase = PHASE_COIL1_ACTIVE;
+unsigned long remainingInPhase = 0;
+char serialLine[64];
+uint8_t serialPos = 0;
+
+void printParams();
+
+void setup() {
+  pinMode(MOSFET1_PIN, OUTPUT);
+  pinMode(MOSFET2_PIN, OUTPUT);
+  pinMode(LED_BUILTIN, OUTPUT);
+
+  ledcSetup(PWM_CH1, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcSetup(PWM_CH2, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcAttachPin(MOSFET1_PIN, PWM_CH1);
+  ledcAttachPin(MOSFET2_PIN, PWM_CH2);
+  ledcWrite(PWM_CH1, 0);
+  ledcWrite(PWM_CH2, 0);
+
+  randomSeed(micros());
+  cycleStartMs = millis();
+  Serial.begin(115200);
+  Serial.println("Ready. Commands: period=, d1=, f1=, p1=, d2=, f2=, p2=, n1=, n1_var=, n1_mute=, n1_mute_var=, n1_off=, n2=, n2_var=, n2_mute=, n2_mute_var=, n2_off=, off=, show, help");
+  printParams();
+}
+
+void printParams() {
+  Serial.print("period=");
+  Serial.print(pulsePeriodMs);
+  Serial.print("\nd1=");
+  Serial.print(pulse1DurationMs);
+  Serial.print("\tf1=");
+  Serial.print(pulse1FadeMs);
+  Serial.print("\tp1=");
+  Serial.print(pulse1Pwm);
+  Serial.print("\nd2=");
+  Serial.print(pulse2DurationMs);
+  Serial.print("\tf2=");
+  Serial.print(pulse2FadeMs);
+  Serial.print("\tp2=");
+  Serial.println(pulse2Pwm);
+  Serial.print("n1=");
+  Serial.print(n1Nominal);
+  Serial.print("\tn1_var=");
+  Serial.print(n1Jitter);
+  Serial.print("\tn1_mute=");
+  Serial.print(n1Mute);
+  Serial.print("\tn1_mute_var=");
+  Serial.print(n1MuteJitter);
+  Serial.print("\tn1_off=");
+  Serial.println(n1Off ? 1 : 0);
+  Serial.print("n2=");
+  Serial.print(n2Nominal);
+  Serial.print("\tn2_var=");
+  Serial.print(n2Jitter);
+  Serial.print("\tn2_mute=");
+  Serial.print(n2Mute);
+  Serial.print("\tn2_mute_var=");
+  Serial.print(n2MuteJitter);
+  Serial.print("\tn2_off=");
+  Serial.println(n2Off ? 1 : 0);
+  Serial.print("\noff=");
+  Serial.print(outputsEnabled ? 0 : 1);
+  Serial.print(" (n1_off=");
+  Serial.print(n1Off ? 1 : 0);
+  Serial.print(" n2_off=");
+  Serial.print(n2Off ? 1 : 0);
+  Serial.println(")");
+}
+
+void applyParam(const char *key, long value) {
+  if (strcmp(key, "period") == 0) {
+    if (value > 0) {
+      pulsePeriodMs = (unsigned long)value;
+    }
+  } else if (strcmp(key, "d1") == 0) {
+    if (value >= 0) {
+      pulse1DurationMs = (unsigned long)value;
+    }
+  } else if (strcmp(key, "f1") == 0) {
+    if (value >= 0) {
+      pulse1FadeMs = (unsigned long)value;
+    }
+  } else if (strcmp(key, "p1") == 0) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    pulse1Pwm = (uint8_t)value;
+  } else if (strcmp(key, "d2") == 0) {
+    if (value >= 0) {
+      pulse2DurationMs = (unsigned long)value;
+    }
+  } else if (strcmp(key, "f2") == 0) {
+    if (value >= 0) {
+      pulse2FadeMs = (unsigned long)value;
+    }
+  } else if (strcmp(key, "p2") == 0) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    pulse2Pwm = (uint8_t)value;
+  } else if (strcmp(key, "n1") == 0) {
+    if (value >= 0) {
+      n1Nominal = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n1_var") == 0) {
+    if (value >= 0) {
+      n1Jitter = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n1_mute") == 0) {
+    if (value >= 0) {
+      n1Mute = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n1_mute_var") == 0) {
+    if (value >= 0) {
+      n1MuteJitter = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n1_off") == 0) {
+    n1Off = (value != 0);
+  } else if (strcmp(key, "n2") == 0) {
+    if (value >= 0) {
+      n2Nominal = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n2_var") == 0) {
+    if (value >= 0) {
+      n2Jitter = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n2_mute") == 0) {
+    if (value >= 0) {
+      n2Mute = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n2_mute_var") == 0) {
+    if (value >= 0) {
+      n2MuteJitter = (unsigned long)value;
+    }
+  } else if (strcmp(key, "n2_off") == 0) {
+    n2Off = (value != 0);
+  } else if (strcmp(key, "off") == 0) {
+    outputsEnabled = (value == 0);
+    if (!outputsEnabled) {
+      n1Off = true;
+      n2Off = true;
+    }
+  }
+}
+
+void handleSerial() {
+  while (Serial.available() > 0) {
+    char c = (char)Serial.read();
+    if (c == '\r') {
+      continue;
+    }
+    if (c == '\n') {
+      serialLine[serialPos] = '\0';
+      serialPos = 0;
+      if (serialLine[0] == '\0') {
+        return;
+      }
+      if (strcmp(serialLine, "help") == 0) {
+        Serial.println("Use: period=100 d1=1000 f1=200 p1=160 d2=1000 f2=200 p2=160 n1=5 n1_var=2 n1_mute=5 n1_mute_var=2 n1_off=0|1 n2=1 n2_var=1 n2_mute=2 n2_mute_var=1 n2_off=0|1 off=0|1");
+        Serial.println("Other: show");
+        return;
+      }
+      if (strcmp(serialLine, "show") == 0) {
+        printParams();
+        return;
+      }
+      char *eq = strchr(serialLine, '=');
+      if (eq != nullptr) {
+        *eq = '\0';
+        long value = atol(eq + 1);
+        applyParam(serialLine, value);
+        printParams();
+      } else {
+        Serial.println("Unknown command. Type 'help'.");
+      }
+      return;
+    }
+    if (serialPos < sizeof(serialLine) - 1) {
+      serialLine[serialPos++] = c;
+    }
+  }
+}
+
+unsigned long drawActiveLength(unsigned long nominal, unsigned long jitter) {
+  long minVal = (long)nominal - (long)jitter;
+  long maxVal = (long)nominal + (long)jitter;
+  if (minVal < 1) minVal = 1;
+  if (maxVal < 1) maxVal = 1;
+  return (unsigned long)random(minVal, maxVal + 1);
+}
+
+unsigned long drawMuteLength(unsigned long nominal, unsigned long jitter) {
+  long minVal = (long)nominal - (long)jitter;
+  long maxVal = (long)nominal + (long)jitter;
+  if (minVal < 0) minVal = 0;
+  if (maxVal < 0) maxVal = 0;
+  return (unsigned long)random(minVal, maxVal + 1);
+}
+
+unsigned long phaseLength(Phase p) {
+  switch (p) {
+    case PHASE_COIL1_ACTIVE:
+      if (n1Off) return 0;
+      return drawActiveLength(n1Nominal, n1Jitter);
+    case PHASE_COIL1_MUTE:
+      if (n1Off) return 0;
+      return drawMuteLength(n1Mute, n1MuteJitter);
+    case PHASE_COIL2_ACTIVE:
+      if (n2Off) return 0;
+      return drawActiveLength(n2Nominal, n2Jitter);
+    case PHASE_COIL2_MUTE:
+      if (n2Off) return 0;
+      return drawMuteLength(n2Mute, n2MuteJitter);
+  }
+  return 0;
+}
+
+Phase nextPhase(Phase p) {
+  switch (p) {
+    case PHASE_COIL1_ACTIVE:
+      return PHASE_COIL1_MUTE;
+    case PHASE_COIL1_MUTE:
+      return PHASE_COIL2_ACTIVE;
+    case PHASE_COIL2_ACTIVE:
+      return PHASE_COIL2_MUTE;
+    case PHASE_COIL2_MUTE:
+      return PHASE_COIL1_ACTIVE;
+  }
+  return PHASE_COIL1_ACTIVE;
+}
+
+void startPhaseIfNeeded() {
+  while (remainingInPhase == 0) {
+    remainingInPhase = phaseLength(phase);
+    if (remainingInPhase == 0) {
+      phase = nextPhase(phase);
+    }
+  }
+}
+
+void advanceCycles(unsigned long cycles) {
+  while (cycles > 0) {
+    startPhaseIfNeeded();
+    if (remainingInPhase > 0) {
+      remainingInPhase--;
+    }
+    if (remainingInPhase == 0) {
+      phase = nextPhase(phase);
+    }
+    cycles--;
+  }
+  startPhaseIfNeeded();
+}
+
+uint8_t pulsePwmAt(unsigned long elapsedMs,
+                   unsigned long startMs,
+                   unsigned long durationMs,
+                   unsigned long periodMs,
+                   unsigned long fadeMs,
+                   uint8_t maxPwm) {
+  if (durationMs == 0 || maxPwm == 0) {
+    return 0;
+  }
+  unsigned long relMs = 0;
+  if (elapsedMs >= startMs) {
+    relMs = elapsedMs - startMs;
+  } else {
+    relMs = periodMs - (startMs - elapsedMs);
+  }
+  if (relMs >= durationMs) {
+    return 0;
+  }
+  unsigned long effectiveFadeMs = fadeMs;
+  if (effectiveFadeMs * 2 > durationMs) {
+    effectiveFadeMs = durationMs / 2;
+  }
+  if (effectiveFadeMs == 0) {
+    return maxPwm;
+  }
+  if (relMs < effectiveFadeMs) {
+    return (uint8_t)((maxPwm * relMs) / effectiveFadeMs);
+  }
+  if (relMs >= (durationMs - effectiveFadeMs)) {
+    return (uint8_t)((maxPwm * (durationMs - relMs)) / effectiveFadeMs);
+  }
+  return maxPwm;
+}
+
+void loop() {
+  handleSerial();
+  unsigned long nowMs = millis();
+  if (pulsePeriodMs == 0) {
+    pulsePeriodMs = 1;
+  }
+  unsigned long elapsedMs = nowMs - cycleStartMs;
+  if (elapsedMs >= pulsePeriodMs) {
+    unsigned long cyclesAdvanced = elapsedMs / pulsePeriodMs;
+    cycleStartMs += cyclesAdvanced * pulsePeriodMs;
+    elapsedMs = nowMs - cycleStartMs;
+    advanceCycles(cyclesAdvanced);
+  }
+
+  uint8_t mosfet1Pwm = 0;
+  uint8_t mosfet2Pwm = 0;
+  if (outputsEnabled) {
+    startPhaseIfNeeded();
+    if (phase == PHASE_COIL1_ACTIVE && !n1Off) {
+      mosfet1Pwm = pulsePwmAt(elapsedMs, 0, pulse1DurationMs, pulsePeriodMs, pulse1FadeMs, pulse1Pwm);
+    }
+    if (phase == PHASE_COIL2_ACTIVE && !n2Off) {
+      unsigned long start2Ms = pulsePeriodMs / 2;
+      mosfet2Pwm = pulsePwmAt(elapsedMs, start2Ms, pulse2DurationMs, pulsePeriodMs, pulse2FadeMs, pulse2Pwm);
+    }
+  }
+
+  ledcWrite(PWM_CH1, mosfet1Pwm);
+  ledcWrite(PWM_CH2, mosfet2Pwm);
+}
