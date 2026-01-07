@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 // MOSFET control pins (adjust for your ESP32-S3 wiring)
 constexpr uint8_t MOSFET1_PIN = 4;
@@ -47,11 +49,24 @@ bool paramsDirty = false;
 unsigned long lastParamChangeMs = 0;
 constexpr unsigned long PARAM_SAVE_DELAY_MS = 2000;
 constexpr const char *PREFS_NAMESPACE = "lampe";
+constexpr const char *AP_SSID = "Lampe-ESP32";
+constexpr const char *AP_PASS = "lampe1234";
+WebServer server(80);
+uint8_t lastStaCount = 0;
+bool ledBlinkActive = false;
+unsigned long ledBlinkUntilMs = 0;
+unsigned long ledBlinkToggleMs = 0;
+bool ledBlinkState = false;
+constexpr unsigned long LED_BLINK_DURATION_MS = 300;
+constexpr unsigned long LED_BLINK_TOGGLE_MS = 80;
 
 void printParams();
 void loadParams();
 void saveParams();
 void markParamsDirty();
+void handleRoot();
+void handleSet();
+void updateStatusLed();
 
 void setup() {
   pinMode(MOSFET1_PIN, OUTPUT);
@@ -69,6 +84,12 @@ void setup() {
   cycleStartMs = millis();
   Serial.begin(115200);
   loadParams();
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  server.on("/", handleRoot);
+  server.on("/set", handleSet);
+  server.begin();
+  lastStaCount = WiFi.softAPgetStationNum();
   Serial.println("Ready. Commands: period=, d1=, f1=, p1=, d2=, f2=, p2=, n1=, n1_var=, n1_mute=, n1_mute_var=, n1_off=, n2=, n2_var=, n2_mute=, n2_mute_var=, n2_off=, off=, show, help");
   printParams();
 }
@@ -204,6 +225,9 @@ void applyParam(const char *key, long value) {
     if (!outputsEnabled) {
       n1Off = true;
       n2Off = true;
+    } else {
+      n1Off = false;
+      n2Off = false;
     }
     markParamsDirty();
   }
@@ -212,6 +236,11 @@ void applyParam(const char *key, long value) {
 void markParamsDirty() {
   paramsDirty = true;
   lastParamChangeMs = millis();
+  ledBlinkActive = true;
+  ledBlinkUntilMs = lastParamChangeMs + LED_BLINK_DURATION_MS;
+  ledBlinkToggleMs = lastParamChangeMs;
+  ledBlinkState = true;
+  digitalWrite(LED_BUILTIN, HIGH);
 }
 
 void loadParams() {
@@ -227,13 +256,10 @@ void loadParams() {
   n1Jitter = prefs.getULong("n1_var", n1Jitter);
   n1Mute = prefs.getULong("n1_mute", n1Mute);
   n1MuteJitter = prefs.getULong("n1_mute_var", n1MuteJitter);
-  n1Off = prefs.getBool("n1_off", n1Off);
   n2Nominal = prefs.getULong("n2", n2Nominal);
   n2Jitter = prefs.getULong("n2_var", n2Jitter);
   n2Mute = prefs.getULong("n2_mute", n2Mute);
   n2MuteJitter = prefs.getULong("n2_mute_var", n2MuteJitter);
-  n2Off = prefs.getBool("n2_off", n2Off);
-  outputsEnabled = prefs.getBool("out_en", outputsEnabled);
   prefs.end();
 }
 
@@ -250,15 +276,76 @@ void saveParams() {
   prefs.putULong("n1_var", n1Jitter);
   prefs.putULong("n1_mute", n1Mute);
   prefs.putULong("n1_mute_var", n1MuteJitter);
-  prefs.putBool("n1_off", n1Off);
   prefs.putULong("n2", n2Nominal);
   prefs.putULong("n2_var", n2Jitter);
   prefs.putULong("n2_mute", n2Mute);
   prefs.putULong("n2_mute_var", n2MuteJitter);
-  prefs.putBool("n2_off", n2Off);
-  prefs.putBool("out_en", outputsEnabled);
+  prefs.remove("n1_off");
+  prefs.remove("n2_off");
+  prefs.remove("out_en");
   prefs.end();
   paramsDirty = false;
+}
+
+void handleRoot() {
+  String page;
+  page += "<!doctype html><html><head><meta charset='utf-8'>";
+  page += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
+  page += "<title>Lampe ESP32</title>";
+  page += "<style>body{font-family:Arial,Helvetica,sans-serif;margin:20px}label{display:block;margin:10px 0}input{width:100%;max-width:240px}</style>";
+  page += "</head><body><h1>Parametres</h1>";
+  page += "<form action='/set' method='get'>";
+  page += "<label>period <input name='period' type='number' value='" + String(pulsePeriodMs) + "'></label>";
+  page += "<label>d1 <input name='d1' type='number' value='" + String(pulse1DurationMs) + "'></label>";
+  page += "<label>f1 <input name='f1' type='number' value='" + String(pulse1FadeMs) + "'></label>";
+  page += "<label>p1 <input name='p1' type='number' min='0' max='255' value='" + String(pulse1Pwm) + "'></label>";
+  page += "<label>d2 <input name='d2' type='number' value='" + String(pulse2DurationMs) + "'></label>";
+  page += "<label>f2 <input name='f2' type='number' value='" + String(pulse2FadeMs) + "'></label>";
+  page += "<label>p2 <input name='p2' type='number' min='0' max='255' value='" + String(pulse2Pwm) + "'></label>";
+  page += "<label>n1 <input name='n1' type='number' value='" + String(n1Nominal) + "'></label>";
+  page += "<label>n1_var <input name='n1_var' type='number' value='" + String(n1Jitter) + "'></label>";
+  page += "<label>n1_mute <input name='n1_mute' type='number' value='" + String(n1Mute) + "'></label>";
+  page += "<label>n1_mute_var <input name='n1_mute_var' type='number' value='" + String(n1MuteJitter) + "'></label>";
+  page += "<label><input name='n1_off' type='checkbox' value='1'";
+  page += (n1Off ? " checked" : "");
+  page += "> n1_off</label>";
+  page += "<label>n2 <input name='n2' type='number' value='" + String(n2Nominal) + "'></label>";
+  page += "<label>n2_var <input name='n2_var' type='number' value='" + String(n2Jitter) + "'></label>";
+  page += "<label>n2_mute <input name='n2_mute' type='number' value='" + String(n2Mute) + "'></label>";
+  page += "<label>n2_mute_var <input name='n2_mute_var' type='number' value='" + String(n2MuteJitter) + "'></label>";
+  page += "<label><input name='n2_off' type='checkbox' value='1'";
+  page += (n2Off ? " checked" : "");
+  page += "> n2_off</label>";
+  page += "<label><input name='off' type='checkbox' value='1'";
+  page += (!outputsEnabled ? " checked" : "");
+  page += "> off</label>";
+  page += "<button type='submit'>Enregistrer</button>";
+  page += "</form></body></html>";
+  server.send(200, "text/html", page);
+}
+
+void handleSet() {
+  bool hasOff = server.hasArg("off");
+  bool hasN1Off = server.hasArg("n1_off");
+  bool hasN2Off = server.hasArg("n2_off");
+  for (uint8_t i = 0; i < server.args(); i++) {
+    const String key = server.argName(i);
+    const String val = server.arg(i);
+    if (val.length() == 0) {
+      continue;
+    }
+    long value = val.toInt();
+    applyParam(key.c_str(), value);
+  }
+  if (hasOff) {
+    applyParam("off", 1);
+  } else {
+    applyParam("off", 0);
+    applyParam("n1_off", 0);
+    applyParam("n2_off", 0);
+  }
+  server.sendHeader("Location", "/");
+  server.send(303);
 }
 
 void handleSerial() {
@@ -404,8 +491,31 @@ uint8_t pulsePwmAt(unsigned long elapsedMs,
   return maxPwm;
 }
 
+void updateStatusLed() {
+  unsigned long nowMs = millis();
+  if (ledBlinkActive) {
+    if ((long)(nowMs - ledBlinkUntilMs) >= 0) {
+      ledBlinkActive = false;
+      ledBlinkState = false;
+    } else if ((long)(nowMs - ledBlinkToggleMs) >= 0) {
+      ledBlinkToggleMs = nowMs + LED_BLINK_TOGGLE_MS;
+      ledBlinkState = !ledBlinkState;
+    }
+    digitalWrite(LED_BUILTIN, ledBlinkState ? HIGH : LOW);
+    return;
+  }
+
+  uint8_t staCount = WiFi.softAPgetStationNum();
+  if (staCount != lastStaCount) {
+    lastStaCount = staCount;
+  }
+  digitalWrite(LED_BUILTIN, (staCount > 0) ? HIGH : LOW);
+}
+
 void loop() {
   handleSerial();
+  server.handleClient();
+  updateStatusLed();
   if (paramsDirty && (millis() - lastParamChangeMs) >= PARAM_SAVE_DELAY_MS) {
     saveParams();
   }
