@@ -126,6 +126,8 @@ void printParams() {
   Serial.print(pulse2FadeMs);
   Serial.print("\tp2=");
   Serial.println(pulse2Pwm);
+  Serial.print("\nled=");
+  Serial.println(ledDimmer);
   Serial.print("n1=");
   Serial.print(n1Nominal);
   Serial.print("\tn1_var=");
@@ -327,7 +329,7 @@ void handleRoot() {
   page += "<label>d2 <input name='d2' type='number' value='" + String(pulse2DurationMs) + "'></label>";
   page += "<label>f2 <input name='f2' type='number' value='" + String(pulse2FadeMs) + "'></label>";
   page += "<label>p2 <input name='p2' type='number' min='0' max='255' value='" + String(pulse2Pwm) + "'></label>";
-  page += "<label>led <input name='led' type='range' min='0' max='255' value='" + String(ledDimmer) + "'></label>";
+  page += "<label>led <input name='led' type='range' min='0' max='255' value='" + String(ledDimmer) + "' oninput='led_val.textContent=this.value'> <span id='led_val'>" + String(ledDimmer) + "</span></label>";
   page += "<label>n1 <input name='n1' type='number' value='" + String(n1Nominal) + "'></label>";
   page += "<label>n1_var <input name='n1_var' type='number' value='" + String(n1Jitter) + "'></label>";
   page += "<label>n1_mute <input name='n1_mute' type='number' value='" + String(n1Mute) + "'></label>";
@@ -342,18 +344,20 @@ void handleRoot() {
   page += "<label><input name='n2_off' type='checkbox' value='1'";
   page += (n2Off ? " checked" : "");
   page += "> n2_off</label>";
-  page += "<label><input name='off' type='checkbox' value='1'";
-  page += (!outputsEnabled ? " checked" : "");
-  page += "> off</label>";
+  page += "<div style='margin:10px 0'>";
+  page += "<button type='submit' name='all_on' value='1'>ON</button> ";
+  page += "<button type='submit' name='all_off' value='1'>OFF</button>";
+  page += "</div>";
   page += "<button type='submit'>Enregistrer</button>";
   page += "</form></body></html>";
   server.send(200, "text/html", page);
 }
 
 void handleSet() {
-  bool hasOff = server.hasArg("off");
   bool hasN1Off = server.hasArg("n1_off");
   bool hasN2Off = server.hasArg("n2_off");
+  bool hasAllOn = server.hasArg("all_on");
+  bool hasAllOff = server.hasArg("all_off");
   for (uint8_t i = 0; i < server.args(); i++) {
     const String key = server.argName(i);
     const String val = server.arg(i);
@@ -363,10 +367,14 @@ void handleSet() {
     long value = val.toInt();
     applyParam(key.c_str(), value);
   }
-  if (hasOff) {
-    applyParam("off", 1);
+  outputsEnabled = true;
+  if (hasAllOff) {
+    applyParam("n1_off", 1);
+    applyParam("n2_off", 1);
+  } else if (hasAllOn) {
+    applyParam("n1_off", 0);
+    applyParam("n2_off", 0);
   } else {
-    applyParam("off", 0);
     applyParam("n1_off", hasN1Off ? 1 : 0);
     applyParam("n2_off", hasN2Off ? 1 : 0);
   }
