@@ -11,10 +11,12 @@
 // MOSFET control pins (adjust for your ESP32-S3 wiring)
 constexpr uint8_t MOSFET1_PIN = 4;
 constexpr uint8_t MOSFET2_PIN = 5;
+constexpr uint8_t LED_DIMMER_PIN = 6;
 
 // ESP32 PWM configuration
 constexpr uint8_t PWM_CH1 = 0;
 constexpr uint8_t PWM_CH2 = 1;
+constexpr uint8_t PWM_CH_DIMMER = 2;
 constexpr uint32_t PWM_FREQ_HZ = 31000;
 constexpr uint8_t PWM_RES_BITS = 8; // 0-255 duty cycle
 
@@ -26,6 +28,7 @@ uint8_t pulse1Pwm = 120;
 unsigned long pulse2DurationMs = 1200; 
 unsigned long pulse2FadeMs = 200;
 uint8_t pulse2Pwm = 220;
+uint8_t ledDimmer = 100;
 unsigned long n1Nominal = 25;          // number of active cycles on MOSFET1 (nominal)
 unsigned long n1Jitter = 6;           // +/- variation on MOSFET1 active cycles
 unsigned long n1Mute = 6;             // number of mute cycles after MOSFET1 block
@@ -78,14 +81,18 @@ void updateStatusLed();
 void setup() {
   pinMode(MOSFET1_PIN, OUTPUT);
   pinMode(MOSFET2_PIN, OUTPUT);
+  pinMode(LED_DIMMER_PIN, OUTPUT);
   pinMode(LED_BUILTIN, OUTPUT);
 
   ledcSetup(PWM_CH1, PWM_FREQ_HZ, PWM_RES_BITS);
   ledcSetup(PWM_CH2, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcSetup(PWM_CH_DIMMER, PWM_FREQ_HZ, PWM_RES_BITS);
   ledcAttachPin(MOSFET1_PIN, PWM_CH1);
   ledcAttachPin(MOSFET2_PIN, PWM_CH2);
+  ledcAttachPin(LED_DIMMER_PIN, PWM_CH_DIMMER);
   ledcWrite(PWM_CH1, 0);
   ledcWrite(PWM_CH2, 0);
+  ledcWrite(PWM_CH_DIMMER, ledDimmer);
 
 #if defined(PIN_NEOPIXEL)
   statusPixel.begin();
@@ -184,6 +191,11 @@ void applyParam(const char *key, long value) {
     if (value > 255) value = 255;
     pulse2Pwm = (uint8_t)value;
     markParamsDirty();
+  } else if (strcmp(key, "led") == 0) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    ledDimmer = (uint8_t)value;
+    markParamsDirty();
   } else if (strcmp(key, "n1") == 0) {
     if (value >= 0) {
       n1Nominal = (unsigned long)value;
@@ -260,6 +272,7 @@ void loadParams() {
   pulse2DurationMs = prefs.getULong("d2", pulse2DurationMs);
   pulse2FadeMs = prefs.getULong("f2", pulse2FadeMs);
   pulse2Pwm = prefs.getUChar("p2", pulse2Pwm);
+  ledDimmer = prefs.getUChar("led", ledDimmer);
   n1Nominal = prefs.getULong("n1", n1Nominal);
   n1Jitter = prefs.getULong("n1_var", n1Jitter);
   n1Mute = prefs.getULong("n1_mute", n1Mute);
@@ -285,6 +298,7 @@ void saveParams() {
   prefs.putULong("d2", pulse2DurationMs);
   prefs.putULong("f2", pulse2FadeMs);
   prefs.putUChar("p2", pulse2Pwm);
+  prefs.putUChar("led", ledDimmer);
   prefs.putULong("n1", n1Nominal);
   prefs.putULong("n1_var", n1Jitter);
   prefs.putULong("n1_mute", n1Mute);
@@ -313,6 +327,7 @@ void handleRoot() {
   page += "<label>d2 <input name='d2' type='number' value='" + String(pulse2DurationMs) + "'></label>";
   page += "<label>f2 <input name='f2' type='number' value='" + String(pulse2FadeMs) + "'></label>";
   page += "<label>p2 <input name='p2' type='number' min='0' max='255' value='" + String(pulse2Pwm) + "'></label>";
+  page += "<label>led <input name='led' type='range' min='0' max='255' value='" + String(ledDimmer) + "'></label>";
   page += "<label>n1 <input name='n1' type='number' value='" + String(n1Nominal) + "'></label>";
   page += "<label>n1_var <input name='n1_var' type='number' value='" + String(n1Jitter) + "'></label>";
   page += "<label>n1_mute <input name='n1_mute' type='number' value='" + String(n1Mute) + "'></label>";
@@ -372,7 +387,7 @@ void handleSerial() {
         return;
       }
       if (strcmp(serialLine, "help") == 0) {
-        Serial.println("Use: period=100 d1=1000 f1=200 p1=160 d2=1000 f2=200 p2=160 n1=5 n1_var=2 n1_mute=5 n1_mute_var=2 n1_off=0|1 n2=1 n2_var=1 n2_mute=2 n2_mute_var=1 n2_off=0|1 off=0|1");
+        Serial.println("Use: period=100 d1=1000 f1=200 p1=160 d2=1000 f2=200 p2=160 led=0..255 n1=5 n1_var=2 n1_mute=5 n1_mute_var=2 n1_off=0|1 n2=1 n2_var=1 n2_mute=2 n2_mute_var=1 n2_off=0|1 off=0|1");
         Serial.println("Other: show");
         return;
       }
@@ -565,4 +580,5 @@ void loop() {
 
   ledcWrite(PWM_CH1, mosfet1Pwm);
   ledcWrite(PWM_CH2, mosfet2Pwm);
+  ledcWrite(PWM_CH_DIMMER, ledDimmer);
 }
