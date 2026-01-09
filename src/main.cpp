@@ -12,6 +12,8 @@
 constexpr uint8_t MOSFET1_PIN = 4;
 constexpr uint8_t MOSFET2_PIN = 5;
 constexpr uint8_t LED_DIMMER_PIN = 6;
+constexpr uint8_t COIL_CHECK_LED_PIN = 8;
+constexpr uint8_t WIFI_ENABLE_PIN = 7;
 
 // ESP32 PWM configuration
 constexpr uint8_t PWM_CH1 = 0;
@@ -28,7 +30,7 @@ uint8_t pulse1Pwm = 120;
 unsigned long pulse2DurationMs = 1200; 
 unsigned long pulse2FadeMs = 200;
 uint8_t pulse2Pwm = 220;
-uint8_t ledDimmer = 100;
+uint8_t ledDimmer = 0;
 unsigned long n1Nominal = 25;          // number of active cycles on MOSFET1 (nominal)
 unsigned long n1Jitter = 6;           // +/- variation on MOSFET1 active cycles
 unsigned long n1Mute = 6;             // number of mute cycles after MOSFET1 block
@@ -40,6 +42,8 @@ unsigned long n2Mute = 5;             // number of mute cycles after MOSFET2 blo
 unsigned long n2MuteJitter = 4;       // +/- variation on MOSFET2 mute cycles
 bool n2Off = false;                   // disable MOSFET2 phase
 bool outputsEnabled = true;           // master on/off
+bool wifiEnabled = false;
+bool coilCheckLed = false;
 
 unsigned long cycleStartMs = 0;
 enum Phase {
@@ -82,7 +86,9 @@ void setup() {
   pinMode(MOSFET1_PIN, OUTPUT);
   pinMode(MOSFET2_PIN, OUTPUT);
   pinMode(LED_DIMMER_PIN, OUTPUT);
+  pinMode(COIL_CHECK_LED_PIN, OUTPUT);
   pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(WIFI_ENABLE_PIN, INPUT_PULLDOWN);
 
   ledcSetup(PWM_CH1, PWM_FREQ_HZ, PWM_RES_BITS);
   ledcSetup(PWM_CH2, PWM_FREQ_HZ, PWM_RES_BITS);
@@ -102,11 +108,14 @@ void setup() {
   cycleStartMs = millis();
   Serial.begin(115200);
   loadParams();
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(AP_SSID, AP_PASS);
-  server.on("/", handleRoot);
-  server.on("/set", handleSet);
-  server.begin();
+  wifiEnabled = (digitalRead(WIFI_ENABLE_PIN) == HIGH);
+  if (wifiEnabled) {
+    WiFi.mode(WIFI_AP);
+    WiFi.softAP(AP_SSID, AP_PASS);
+    server.on("/", handleRoot);
+    server.on("/set", handleSet);
+    server.begin();
+  }
   Serial.println("Ready. Commands: period=, d1=, f1=, p1=, d2=, f2=, p2=, n1=, n1_var=, n1_mute=, n1_mute_var=, n1_off=, n2=, n2_var=, n2_mute=, n2_mute_var=, n2_off=, off=, show, help");
   printParams();
 }
@@ -148,6 +157,8 @@ void printParams() {
   Serial.print(n2MuteJitter);
   Serial.print("\tn2_off=");
   Serial.println(n2Off ? 1 : 0);
+  Serial.print("coil_led=");
+  Serial.println(coilCheckLed ? 1 : 0);
   Serial.print("\noff=");
   Serial.print(outputsEnabled ? 0 : 1);
   Serial.print(" (n1_off=");
@@ -197,6 +208,9 @@ void applyParam(const char *key, long value) {
     if (value < 0) value = 0;
     if (value > 255) value = 255;
     ledDimmer = (uint8_t)value;
+    markParamsDirty();
+  } else if (strcmp(key, "coil_led") == 0) {
+    coilCheckLed = (value != 0);
     markParamsDirty();
   } else if (strcmp(key, "n1") == 0) {
     if (value >= 0) {
@@ -284,6 +298,7 @@ void loadParams() {
   n2Mute = prefs.getULong("n2_mute", n2Mute);
   n2MuteJitter = prefs.getULong("n2_mute_var", n2MuteJitter);
   outputsEnabled = prefs.getBool("out_en", outputsEnabled);
+  coilCheckLed = prefs.getBool("coil_led", coilCheckLed);
   if (!outputsEnabled) {
     n1Off = true;
     n2Off = true;
@@ -310,6 +325,7 @@ void saveParams() {
   prefs.putULong("n2_mute", n2Mute);
   prefs.putULong("n2_mute_var", n2MuteJitter);
   prefs.putBool("out_en", outputsEnabled);
+  prefs.putBool("coil_led", coilCheckLed);
   prefs.end();
   paramsDirty = false;
 }
@@ -344,6 +360,9 @@ void handleRoot() {
   page += "<label><input name='n2_off' type='checkbox' value='1'";
   page += (n2Off ? " checked" : "");
   page += "> n2_off</label>";
+  page += "<label><input name='coil_led' type='checkbox' value='1'";
+  page += (coilCheckLed ? " checked" : "");
+  page += "> coil check led</label>";
   page += "<div style='margin:10px 0'>";
   page += "<button type='submit' name='all_on' value='1'>ON</button> ";
   page += "<button type='submit' name='all_off' value='1'>OFF</button>";
@@ -358,6 +377,7 @@ void handleSet() {
   bool hasN2Off = server.hasArg("n2_off");
   bool hasAllOn = server.hasArg("all_on");
   bool hasAllOff = server.hasArg("all_off");
+  bool hasCoilLed = server.hasArg("coil_led");
   for (uint8_t i = 0; i < server.args(); i++) {
     const String key = server.argName(i);
     const String val = server.arg(i);
@@ -378,6 +398,7 @@ void handleSet() {
     applyParam("n1_off", hasN1Off ? 1 : 0);
     applyParam("n2_off", hasN2Off ? 1 : 0);
   }
+  applyParam("coil_led", hasCoilLed ? 1 : 0);
   server.sendHeader("Location", "/");
   server.send(303);
 }
@@ -395,7 +416,7 @@ void handleSerial() {
         return;
       }
       if (strcmp(serialLine, "help") == 0) {
-        Serial.println("Use: period=100 d1=1000 f1=200 p1=160 d2=1000 f2=200 p2=160 led=0..255 n1=5 n1_var=2 n1_mute=5 n1_mute_var=2 n1_off=0|1 n2=1 n2_var=1 n2_mute=2 n2_mute_var=1 n2_off=0|1 off=0|1");
+        Serial.println("Use: period=100 d1=1000 f1=200 p1=160 d2=1000 f2=200 p2=160 led=0..255 coil_led=0|1 n1=5 n1_var=2 n1_mute=5 n1_mute_var=2 n1_off=0|1 n2=1 n2_var=1 n2_mute=2 n2_mute_var=1 n2_off=0|1 off=0|1");
         Serial.println("Other: show");
         return;
       }
@@ -546,6 +567,12 @@ void updateStatusLed() {
       }
       statusPixel.show();
     }
+  } else if (wifiEnabled) {
+    if (!rgbLedOn) {
+      statusPixel.setPixelColor(0, statusPixel.Color(0, 0, 255));
+      statusPixel.show();
+      rgbLedOn = true;
+    }
   } else if (rgbLedOn) {
     rgbLedOn = false;
     statusPixel.clear();
@@ -561,6 +588,7 @@ void loop() {
     saveParams();
   }
   updateStatusLed();
+  digitalWrite(COIL_CHECK_LED_PIN, coilCheckLed ? HIGH : LOW);
   unsigned long nowMs = millis();
   if (pulsePeriodMs == 0) {
     pulsePeriodMs = 1;
