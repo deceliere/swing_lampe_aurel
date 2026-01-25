@@ -132,6 +132,8 @@ void setup() {
 #endif
   turnOffRgbLed();
   randomSeed(micros());
+  phase = (random(0, 2) == 0) ? PHASE_COIL1_ACTIVE : PHASE_COIL2_ACTIVE;
+  remainingInPhase = 0;
   cycleStartMs = millis();
   Serial.begin(115200);
   loadParams();
