@@ -20,6 +20,7 @@ constexpr uint8_t PWM_CH1 = 0;
 constexpr uint8_t PWM_CH2 = 1;
 constexpr uint8_t PWM_CH_DIMMER = 2;
 constexpr uint32_t PWM_FREQ_HZ = 31000;
+constexpr uint32_t PWM_FREQ_DIMMER_HZ = 1000;
 constexpr uint8_t PWM_RES_BITS = 8; // 0-255 duty cycle
 
 // Pulse parameters (modifiable via Serial)
@@ -30,7 +31,7 @@ uint8_t pulse1Pwm = 120;
 unsigned long pulse2DurationMs = 1200; 
 unsigned long pulse2FadeMs = 200;
 uint8_t pulse2Pwm = 220;
-uint8_t ledDimmer = 0;
+uint8_t ledDimmer = 125;              // 0-255 brightness for the dimmer LED
 unsigned long n1Nominal = 25;          // number of active cycles on MOSFET1 (nominal)
 unsigned long n1Jitter = 6;           // +/- variation on MOSFET1 active cycles
 unsigned long n1Mute = 6;             // number of mute cycles after MOSFET1 block
@@ -92,7 +93,7 @@ void setup() {
 
   ledcSetup(PWM_CH1, PWM_FREQ_HZ, PWM_RES_BITS);
   ledcSetup(PWM_CH2, PWM_FREQ_HZ, PWM_RES_BITS);
-  ledcSetup(PWM_CH_DIMMER, PWM_FREQ_HZ, PWM_RES_BITS);
+  ledcSetup(PWM_CH_DIMMER, PWM_FREQ_DIMMER_HZ, PWM_RES_BITS);
   ledcAttachPin(MOSFET1_PIN, PWM_CH1);
   ledcAttachPin(MOSFET2_PIN, PWM_CH2);
   ledcAttachPin(LED_DIMMER_PIN, PWM_CH_DIMMER);
