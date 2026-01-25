@@ -375,10 +375,10 @@ void handleRoot() {
   page += "<meta name='viewport' content='width=device-width,initial-scale=1'>";
   page += "<title>Lampe ESP32</title>";
   page += "<style>body{font-family:Arial,Helvetica,sans-serif;margin:20px}label{display:block;margin:10px 0}input[type=number]{width:120px}input[type=range]{width:180px}.def{color:#777;font-style:italic;margin-left:6px}</style>";
-  page += "</head><body><h2>Parametres Lampe Aurel</h2><h5>©Rudy Deceliere 2026<a href=mailto:rd@rudydeceliere.net>rd@rudydeceliere.net</a></h5><a href='/help'>Aide</a>";
+  page += "</head><body><h2>Parametres Lampe Aurel</h2><h5>© Rudy Deceliere 2026 <a href=mailto:rd@rudydeceliere.net>rd@rudydeceliere.net</a></h5><a href='/help'>Aide</a>";
   page += "<form action='/set' method='get'>";
-  page += "<label>period  <input name='period' type='number' value='" + String(pulsePeriodMs) + "'><span class='def'>(" + String(DEFAULT_PULSE_PERIOD_MS) + ")</span></label>";
-  page += "<label>d1 <input name='d1' type='number' value='" + String(pulse1DurationMs) + "'><span class='def'>(" + String(DEFAULT_PULSE1_DURATION_MS) + ")</span></label>";
+  page += "<p> <label>period  <input name='period' type='number' value='" + String(pulsePeriodMs) + "'><span class='def'>(" + String(DEFAULT_PULSE_PERIOD_MS) + ")</span></label></p>";
+  page += "<p><label>d1 <input name='d1' type='number' value='" + String(pulse1DurationMs) + "'><span class='def'>(" + String(DEFAULT_PULSE1_DURATION_MS) + ")</span></label>";
   page += "<label>f1 <input name='f1' type='number' value='" + String(pulse1FadeMs) + "'><span class='def'>(" + String(DEFAULT_PULSE1_FADE_MS) + ")</span></label>";
   page += "<label>p1 <input name='p1' type='number' min='0' max='255' value='" + String(pulse1Pwm) + "'><span class='def'>(" + String(DEFAULT_PULSE1_PWM) + ")</span></label>";
   page += "<label>d2  <input name='d2' type='number' value='" + String(pulse2DurationMs) + "'><span class='def'>(" + String(DEFAULT_PULSE2_DURATION_MS) + ")</span></label>";
@@ -402,11 +402,11 @@ void handleRoot() {
   page += (coilCheckLed ? " checked" : "");
   page += "> coil check led <span class='def'>(" + String(DEFAULT_COIL_LED ? 1 : 0) + ")</span></label>";
   page += "<label>led <input name='led' type='range' min='0' max='255' value='" + String(ledDimmer) + "' oninput='led_val.textContent=this.value'> <span id='led_val'>" + String(ledDimmer) + "</span><span class='def'>(" + String(DEFAULT_LED_DIMMER) + ")</span> </label>";
-  page += "<button type='submit'>Enregistrer</button>";
+  page += "<button type='submit'>Enregistrer</button></p>";
   page += "<div style='margin:10px 0'>";
-  page += "<body>MASTER switch:</body> ";
+  page += "<p><body>MASTER switch:</body>";
   page += "<button type='submit' name='all_on' value='1'>ON</button> ";
-  page += "<button type='submit' name='all_off' value='1'>OFF</button>";
+  page += "<button type='submit' name='all_off' value='1'>OFF</button></p>";
   page += "</div>";
   page += "<div style='margin:10px 0'>Test: ";
   page += (testMode == 1 ? "Bobine 1" : (testMode == 2 ? "Bobine 2" : "Desactivé"));
