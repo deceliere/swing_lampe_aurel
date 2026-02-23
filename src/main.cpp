@@ -24,13 +24,13 @@ constexpr uint32_t PWM_FREQ_DIMMER_HZ = 1000;
 constexpr uint8_t PWM_RES_BITS = 8; // 0-255 duty cycle
 
 // Pulse parameters (modifiable via Serial)
-constexpr unsigned long DEFAULT_PULSE_PERIOD_MS = 4630;
-constexpr unsigned long DEFAULT_PULSE1_DURATION_MS = 1000;
-constexpr unsigned long DEFAULT_PULSE1_FADE_MS = 200;
-constexpr uint8_t DEFAULT_PULSE1_PWM = 120;
-constexpr unsigned long DEFAULT_PULSE2_DURATION_MS = 1200;
-constexpr unsigned long DEFAULT_PULSE2_FADE_MS = 200;
-constexpr uint8_t DEFAULT_PULSE2_PWM = 220;
+constexpr unsigned long DEFAULT_PULSE_PERIOD_MS = 5400;
+constexpr unsigned long DEFAULT_PULSE1_DURATION_MS = 1500;
+constexpr unsigned long DEFAULT_PULSE1_FADE_MS = 500;
+constexpr uint8_t DEFAULT_PULSE1_PWM = 100;
+constexpr unsigned long DEFAULT_PULSE2_DURATION_MS = 1500;
+constexpr unsigned long DEFAULT_PULSE2_FADE_MS = 500;
+constexpr uint8_t DEFAULT_PULSE2_PWM = 100.;
 constexpr uint8_t DEFAULT_LED_DIMMER = 125;
 constexpr unsigned long DEFAULT_N1_NOMINAL = 25;
 constexpr unsigned long DEFAULT_N1_JITTER = 6;
@@ -336,7 +336,6 @@ void loadParams() {
   n2MuteJitter = prefs.getULong("n2_mute_var", n2MuteJitter);
   outputsEnabled = prefs.getBool("out_en", outputsEnabled);
   coilCheckLed = prefs.getBool("coil_led", coilCheckLed);
-  testMode = prefs.getUChar("test", testMode);
   if (!outputsEnabled) {
     n1Off = true;
     n2Off = true;
@@ -364,7 +363,6 @@ void saveParams() {
   prefs.putULong("n2_mute_var", n2MuteJitter);
   prefs.putBool("out_en", outputsEnabled);
   prefs.putBool("coil_led", coilCheckLed);
-  prefs.putUChar("test", testMode);
   prefs.end();
   paramsDirty = false;
 }
