@@ -389,7 +389,7 @@ void handleRoot() {
   page += "<label><input name='n1_off' type='checkbox' value='1'";
   page += (n1Off ? " checked" : "");
   page += "> n1_off <span class='def'>(" + String(DEFAULT_N1_OFF ? 1 : 0) + ")</span></label>";
-  page += "<label>n2 <input name='n2' type='number' value='" + String(n2Nominal) + "'></label>";
+  page += "<label>n2 <input name='n2' type='number' value='" + String(n2Nominal) + "'><span class='def'>(" + String(DEFAULT_N2_NOMINAL) + ")</span></label>";
   page += "<label>n2_var <input name='n2_var' type='number' value='" + String(n2Jitter) + "'><span class='def'>(" + String(DEFAULT_N2_JITTER) + ")</span></label>";
   page += "<label>n2_mute <input name='n2_mute' type='number' value='" + String(n2Mute) + "'><span class='def'>(" + String(DEFAULT_N2_MUTE) + ")</span></label>";
   page += "<label>n2_mute_var <input name='n2_mute_var' type='number' value='" + String(n2MuteJitter) + "'><span class='def'>(" + String(DEFAULT_N2_MUTE_JITTER) + ")</span></label>";
